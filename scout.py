@@ -84,7 +84,8 @@ def reader() -> str:
 
 
 # Fast mode: analyse at 5 fps (the rate the tracker knobs were tuned at) and skip
-# in-pass ball tracking, which the fuel-scoring pass redoes on its own.
+# in-pass ball tracking, which the fuel-scoring pass redoes on its own, and skip
+# on-screen score OCR (alliance totals come from TBA instead).
 FAST_CONFIG = {"floor_fuel_track": False, "airborne_corner_views": False,
                "sam3_track_fps": 5.0}
 FAST_ANALYSIS_FPS = "5"
@@ -176,6 +177,13 @@ def score(event: str, match_key: str, replay_id: str) -> dict:
          "confidence": _confidence(r, reconciled)}
         for r in attr["robots"].values()
     ]
+    # An alliance where every robot got the same number means nobody was
+    # identified and the total was split evenly: report it, don't pass it off.
+    for al in ("red", "blue"):
+        mine = [r for r in robots if r["alliance"] == al]
+        if len(mine) > 1 and len({(r["fuel"], r["auto"], r["teleop"]) for r in mine}) == 1:
+            for r in mine:
+                r.update(confidence=0.0, note="no robots identified; alliance total split evenly")
     return {"event": event, "match_key": match_key, "replay_id": replay_id,
             "reconciled_with_tba": reconciled, "robots": robots}
 
@@ -185,6 +193,7 @@ def run_one(event: str, qual: int, jobs: int = 1, fast: bool = True,
     _env()
     if fast:
         os.environ["FRC_ANALYSIS_FPS"] = FAST_ANALYSIS_FPS
+        os.environ["FRC_SCORE_OCR"] = "0"
     import torch
     torch.set_num_threads(max(2, (os.cpu_count() or 8) // jobs))
     match_key = f"{event}_qm{qual}"
@@ -226,7 +235,8 @@ def show(r: dict) -> None:
     print(f"  {'team':>6}  {'all.':<5} {'fuel':>4} {'auto':>4} {'tele':>4}  conf")
     for x in sorted(r["robots"], key=lambda x: (x["alliance"], -x["fuel"])):
         print(f"  {x['team']:>6}  {x['alliance']:<5} {x['fuel']:>4} {x['auto']:>4} "
-              f"{x['teleop']:>4}  {x['confidence']:.2f}")
+              f"{x['teleop']:>4}  {x['confidence']:.2f}"
+              + ("  (split evenly, not identified)" if x.get("note") else ""))
 
 
 def main() -> int:

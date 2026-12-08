@@ -1511,6 +1511,10 @@ def _prune_finished_jobs() -> None:
         jobs.pop(job_id, None)
 
 
+# FRC_SCORE_OCR=0 skips on-screen score reading (tesseract); totals come from TBA.
+_SCORE_OCR = os.environ.get("FRC_SCORE_OCR", "1") != "0"
+
+
 def _cuda_available() -> bool:
     try:
         import torch
@@ -12855,7 +12859,8 @@ class InferenceJob:
                 # a single valid OCR read (close to previous read) becomes the score.
                 # Trajectories are used only for per-robot attribution.
                 with self._stage("loop.ocr"):
-                    if processed_frame_num >= 10 and processed_frame_num % OCR_FRAME_INTERVAL == 0:
+                    if (_SCORE_OCR and processed_frame_num >= 10
+                            and processed_frame_num % OCR_FRAME_INTERVAL == 0):
                         if processed_frame_num <= 20:
                             print(f"  [DEBUG] OCR regions: {self.ocr_regions}")
                             print(f"  [DEBUG] overhead_frame shape: {overhead_frame.shape}")
