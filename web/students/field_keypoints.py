@@ -180,7 +180,8 @@ class FieldKeypointDetector:
         half: bool = True,
     ):
         self.ckpt_path = Path(ckpt_path)
-        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        from web.device import torch_device
+        self.device = torch.device(device or torch_device())
         self.half = bool(half and self.device.type == "cuda")
 
         ckpt = torch.load(self.ckpt_path, map_location="cpu", weights_only=False)

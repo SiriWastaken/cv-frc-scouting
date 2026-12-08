@@ -759,7 +759,7 @@ KNOBS = [
     # read with four escapes and "tentative" low-probability reads (see
     # jev_tentative_min_p); same cloud-reader rules as clef.
     Knob("team_reader", "TEAM_READER", str, "jev",
-         choices=("local", "deepseek", "vllm", "clef", "jev"), section="Identity & votes"),
+         choices=("local", "deepseek", "vllm", "clef", "jev", "student"), section="Identity & votes"),
     # Surface-aware vote gate: the bumper readers also report whether the
     # digits sit on a robot bumper band ("bumper") or are PRINTED on
     # equipment ("printed") — qm11's OVERFLOW crate base read "1477" at

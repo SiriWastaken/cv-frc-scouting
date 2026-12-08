@@ -244,7 +244,46 @@ def _resolve_continuous_slot_teams(
 
     if added_pigeonhole:
         resolved = _propagate_segments(resolved)
-    return resolved
+    return _match_level_assignment(resolved, by_slot, al_roster)
+
+
+def _match_level_assignment(resolved: dict, by_slot: dict, al_roster: dict) -> dict:
+    """Name slots still unlabelled after per-frame resolution, using the whole match.
+
+    Per alliance, count labelled frames per (slot, team), pick the slot->team
+    permutation with the most support, and use it only to fill frames that are
+    still unlabelled. Existing labels are never changed. A slot with no
+    evidence is filled only when it is the single slot left for a single
+    unclaimed team (match-wide pigeonhole)."""
+    from itertools import permutations
+    out = dict(resolved)
+    for al, teams in al_roster.items():
+        pref = "B" if al == "blue" else "R"
+        slots = sorted(s for s in by_slot if s.upper().startswith(pref))
+        if not teams or not slots or len(slots) > len(teams):
+            continue
+        votes = {s: {t: 0 for t in teams} for s in slots}
+        for (fn, s), t in resolved.items():
+            if s in votes and t in votes[s]:
+                votes[s][t] += 1
+        ranked = sorted(
+            ((sum(votes[s][t] for s, t in zip(slots, perm)), perm)
+             for perm in permutations(teams, len(slots))),
+            key=lambda x: -x[0])
+        best_score, best = ranked[0]
+        unique = len(ranked) == 1 or best_score > ranked[1][0]
+        claimed = {t for s in slots for t, v in votes[s].items() if v > 0}
+        empty = [s for s in slots if not any(votes[s].values())]
+        free = [t for t in teams if t not in claimed]
+        for s, t in zip(slots, best):
+            has_votes = any(votes[s].values())
+            if has_votes and not unique:
+                continue
+            if not has_votes and not (len(empty) == 1 and len(free) == 1 and t == free[0]):
+                continue
+            for fn, *_ in by_slot[s]:
+                out.setdefault((fn, s), t)
+    return out
 
 
 def _load_roster_alliance(replay_id: str, db_path: Path) -> dict[str, str]:

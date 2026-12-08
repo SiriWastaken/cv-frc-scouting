@@ -143,7 +143,8 @@ class DigitReader:
         if ckpt is None:
             from web.students.paths import MODELS
             ckpt = MODELS / "s1_digits.pt"
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        from web.device import torch_device
+        self.device = device or torch_device()
         self.model, self.ck = load_ckpt(ckpt, self.device)
         self.half = self.device.startswith("cuda")
         if self.half:

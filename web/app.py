@@ -22,6 +22,9 @@ _seed_omp_env()
 from web.malloc_tune import configure_malloc as _configure_malloc  # noqa: E402
 _MALLOC_TUNING = _configure_malloc()
 print(f"  [malloc] glibc tuning: {_MALLOC_TUNING}")
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")  # unsupported MPS ops run on CPU
+from web.device import apply_yolo_device as _apply_yolo_device  # noqa: E402
+print(f"  [device] torch/YOLO device: {_apply_yolo_device()}")
 
 import asyncio
 import base64
@@ -1360,7 +1363,7 @@ VLM_SERVER_URL = os.environ.get("VLM_SERVER_URL", "http://127.0.0.1:8006/v1")
 # Valid per-job bumper readers. "clef" = Cloudflare Workers AI decision models
 # (web/clef_reader.py), "jev" = TypeSafe Jev (web/jev_reader.py): cloud
 # decision-model readers — no GPU, vLLM never started, no in-process fallback.
-_TEAM_READERS = ("local", "deepseek", "vllm", "clef", "jev")
+_TEAM_READERS = ("local", "deepseek", "vllm", "clef", "jev", "student")
 _CLOUD_READERS = ("clef", "jev")
 
 
@@ -1506,6 +1509,14 @@ def _prune_finished_jobs() -> None:
                 if job.status in ("completed", "error")]
     for job_id in finished[:max(0, len(finished) - JOB_RETENTION)]:
         jobs.pop(job_id, None)
+
+
+def _cuda_available() -> bool:
+    try:
+        import torch
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
 
 
 async def _run_job_serialized(job: "InferenceJob") -> None:
@@ -10571,7 +10582,7 @@ class InferenceJob:
             self.video_fps = cap.get(cv2.CAP_PROP_FPS)
             self.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             if self.video_fps and self.video_fps > 0:
-                self.frame_skip = max(1, int(round(self.video_fps / 10.0)))
+                self.frame_skip = max(1, int(round(self.video_fps / float(os.environ.get("FRC_ANALYSIS_FPS", "10")))))
                 if getattr(self, "_airborne_ball_tracker", None) is not None:
                     eff_hz = self._airborne_ball_tracker.set_video_fps(self.video_fps)
                     self._high_hz_ring = deque(maxlen=self._airborne_ball_tracker.lookback_frames)
@@ -10754,6 +10765,10 @@ class InferenceJob:
                     f"  [{self.tracker_tag}] Active video is too short ({active_frame_count} frames) "
                     f"for prompt frame {prompt_source_frame}. Disabling {self.tracker_tag}."
                 )
+            elif not _cuda_available():
+                # SAM needs CUDA; skip its frame export instead of exporting
+                # every frame and then failing. Kalman tracking takes over.
+                print(f"  [{self.tracker_tag}] No CUDA: skipping {self.tracker_tag}, using Kalman tracking.")
             else:
                 try:
                     import torch
@@ -16300,6 +16315,9 @@ def _vision_read_bumpers(robot_crops_b64: list, match_teams: list,
         except Exception as e:
             print(f"  {provider} reader failed ({e!r}); reads skipped (no local fallback)")
             return [clef_reader.error_entry(f"{provider}: {e}") for _ in robot_crops_b64]
+    if provider == "student":
+        return _student_read_bumpers(robot_crops_b64, blue_teams, red_teams,
+                                     expected_alliances, full_roster)
     if provider == "deepseek":
         return _deepseek_read_bumpers(
             robot_crops_b64, match_teams, blue_teams, red_teams,
@@ -16330,6 +16348,58 @@ def _vision_read_bumpers(robot_crops_b64: list, match_teams: list,
 
     # Claude Vision fallback (disabled for now)
     # return _claude_vision_read_bumpers(robot_crops_b64, match_teams, blue_teams, red_teams)
+
+
+_student_reader = None
+
+
+def _decode_crop(item):
+    if isinstance(item, (list, tuple)):
+        item = item[0] if item else None
+    if not item:
+        return None
+    if isinstance(item, str) and item.startswith("data:"):
+        item = item.split(",", 1)[1]
+    buf = np.frombuffer(base64.b64decode(item), np.uint8)
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+
+
+def _student_read_bumpers(robot_crops_b64: list, blue_teams: list, red_teams: list,
+                          expected_alliances: Optional[list] = None,
+                          full_roster: Optional[dict] = None) -> list:
+    """team_reader="student": the local S1 PARSeq digit reader, constrained to
+    the match roster (picks one of the 6 teams or abstains). No network."""
+    global _student_reader
+    red = [str(t) for t in ((full_roster or {}).get("red") or red_teams or [])]
+    blue = [str(t) for t in ((full_roster or {}).get("blue") or blue_teams or [])]
+    miss = {"team_number": None, "alliance": "unknown", "confidence": 0,
+            "raw_read": None, "digit_prob": None, "surface": None}
+    if not red and not blue:
+        return [{**miss, "error": "student: no roster"} for _ in robot_crops_b64]
+    try:
+        if _student_reader is None:
+            from web.students.digit_reader import DigitReader
+            _student_reader = DigitReader()
+        crops = [_decode_crop(c) for c in robot_crops_b64]
+        idx = [i for i, c in enumerate(crops) if c is not None and c.size]
+        colours = [(expected_alliances or [None] * len(crops))[i] for i in idx]
+        colours = [c if c in ("red", "blue") else None for c in colours]
+        reads = _student_reader.read([crops[i] for i in idx],
+                                     [{"red": red, "blue": blue}] * len(idx), colours)
+    except Exception as e:
+        print(f"  student reader failed ({e!r})")
+        return [{**miss, "error": f"student: {e}"} for _ in robot_crops_b64]
+    out = [dict(miss, error="student: undecodable crop") for _ in robot_crops_b64]
+    for i, r in zip(idx, reads):
+        team = r["team"]
+        al = "red" if team in red else "blue" if team in blue else "unknown"
+        out[i] = {"team_number": team, "alliance": al,
+                  "confidence": round(r["p"], 3) if team else 0,
+                  "raw_read": r["read"], "digit_prob": r["p"], "surface": "bumper",
+                  "error": None}
+    got = [o["team_number"] for o in out]
+    print(f"  Student [s1]: identified {sum(t is not None for t in got)}/{len(got)} robots: {got}")
+    return out
 
 
 def _clef_read_bumpers(robot_crops_b64: list, match_teams: list,

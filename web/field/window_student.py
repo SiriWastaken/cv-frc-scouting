@@ -97,12 +97,10 @@ class StudentReader:
     def __init__(self, device: Optional[str] = None, require_cuda: bool = True):
         import torch
         if device is None:
-            if not torch.cuda.is_available():
-                if require_cuda:
-                    raise RuntimeError("CUDA unavailable")
-                device = "cpu"
-            else:
-                device = "cuda"
+            from web.device import torch_device
+            device = torch_device()
+            if device == "cpu" and require_cuda:
+                raise RuntimeError("no GPU (CUDA or MPS) available")
         from web.students.digit_reader import DigitReader
         from web.students.paths import BUMPER_WEIGHTS, MODELS
         ckpt = MODELS / "s1_digits.pt"
@@ -120,7 +118,7 @@ class StudentReader:
     def detect(self, images: Sequence[np.ndarray]) -> list:
         if not len(images):
             return []
-        dev = 0 if str(self.device).startswith("cuda") else "cpu"
+        dev = 0 if str(self.device).startswith("cuda") else str(self.device)
         res = self.detector(list(images), conf=BUMPER_CONF, imgsz=DET_IMGSZ, device=dev,
                             verbose=False)
         out = []

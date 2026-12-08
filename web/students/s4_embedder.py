@@ -234,7 +234,8 @@ class S4Embedder:
     def __init__(self, ckpt: Path = DEFAULT_CKPT, device: Optional[str] = None, half: bool = True):
         import torch
         self.torch = torch
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        from web.device import torch_device
+        self.device = device or torch_device()
         self.net, self.ck = load_net(Path(ckpt), self.device)
         self.size = int((self.ck.get("input") or {}).get("size", SIZE))
         self.half = half and self.device.startswith("cuda")

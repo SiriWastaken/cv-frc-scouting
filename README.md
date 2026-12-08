@@ -20,6 +20,23 @@ scoring doesn't exist yet.
 
 ![Six robots tracked and labelled in a 2026 San Diego qual, with the top-down field map and corner cameras below](docs/blog/img/hud_casnd_qm14.jpg)
 
+## Mac quick start (scout CLI)
+
+Per-robot fuel for a qual match, no web UI:
+
+```
+deploy/mac/setup.sh
+./scout 2
+./scout 2 4 7 --jobs 2
+./scout 2 --profile
+```
+
+Fast mode is the default (5 fps analysis, no in-pass ball tracking; the scoring pass re-tracks balls). `--full` turns it off.
+
+Needs `.env` with `TBA_API_KEY` and `SCOUT_EVENT`. Team numbers are read locally by default (`TEAM_READER=student`, roster-constrained digit model, no network); `clef` or `jev` are optional cloud readers. The event must already be calibrated.
+Videos are read from `data/test_footage/<match_key>.mp4` (or downloaded from TBA's link).
+Results go to `results/<event>/<match_key>.json`. Fuel assumes 1 point per fuel; confidence is a heuristic based on how each robot's points were attributed.
+
 ## Contents
 
 - [What It Does](#what-it-does)

@@ -234,3 +234,4 @@ data/eval/fuel_yolo/
 # Showcase site: published bundles (local dev storage) + web transcodes of replays
 data/showcase/
 data/showcase_cache/
+results/
