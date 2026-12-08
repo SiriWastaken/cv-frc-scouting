@@ -13,6 +13,7 @@ Fuel counts assume 1 point per fuel; confidence is a heuristic (see _confidence)
 from __future__ import annotations
 
 import argparse
+import subprocess
 import asyncio
 import json
 import os
@@ -239,7 +240,46 @@ def show(r: dict) -> None:
               + ("  (split evenly, not identified)" if x.get("note") else ""))
 
 
+async def _video_for(match_key: str) -> Path:
+    import database
+    match = await database.get_match_by_key(match_key)
+    if not match:
+        raise Fail(f"{match_key} isn't in the schedule")
+    return find_video(match_key, match.get("tba_video_key"))
+
+
+def calibrate(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="scout calibrate",
+                                 description="Calibrate a camera from AprilTags across a whole match.")
+    ap.add_argument("qual", type=int)
+    ap.add_argument("--camera", default="corner_left", help="main, corner_left or corner_right")
+    ap.add_argument("--event", default=os.environ.get("SCOUT_EVENT"))
+    ap.add_argument("--save", action="store_true", help="save it (default: dry run, just report error)")
+    a = ap.parse_args(argv)
+    _env()
+    a.event = a.event or os.environ.get("SCOUT_EVENT")
+    if not a.event:
+        print("set --event or SCOUT_EVENT in .env", file=sys.stderr)
+        return 2
+    mk = f"{a.event}_qm{a.qual}"
+    try:
+        async def _go():
+            await load_event(a.event)
+            return await _video_for(mk)
+        video = asyncio.run(_go())
+    except Fail as e:
+        print(f"✖ {e}", file=sys.stderr)
+        return 1
+    cmd = [sys.executable, "scripts/calibrate_from_match.py", "--video", str(video),
+           "--event", a.event, "--camera", a.camera, "--match-key", mk]
+    if a.save:
+        cmd.append("--save")
+    return subprocess.call(cmd, cwd=REPO)
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "calibrate":
+        return calibrate(sys.argv[2:])
     ap = argparse.ArgumentParser(description="Per-robot fuel for qual matches.")
     ap.add_argument("quals", nargs="+", type=int)
     ap.add_argument("--event", default=os.environ.get("SCOUT_EVENT"))
