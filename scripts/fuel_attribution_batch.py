@@ -76,6 +76,32 @@ def select_event_replays(db_path: Path, event_key: str) -> list[tuple[str, dict]
     return picked
 
 
+
+def _split_by_shots(attribution: dict, tba: dict, alliances: dict) -> None:
+    """With no score-change timeline (score OCR off), every robot's
+    method_points is empty and the TBA total is split evenly. Instead split
+    each alliance's TBA auto/teleop counts by tracked hub-bound shots, falling
+    back to shooting seconds. Alliances with no shot evidence are left as is."""
+    robots = attribution.get("robots") or {}
+    for al in ("blue", "red"):
+        teams = [str(t) for t in (alliances or {}).get(al) or () if str(t) in robots]
+        recs = [robots[t] for t in teams]
+        if not recs or any(r.get("method_points") for r in recs):
+            continue
+        w = [float(r.get("shots_counted_60hz") or 0) for r in recs]
+        if sum(w) <= 0:
+            w = [float(r.get("shooting_s") or 0) for r in recs]
+        if sum(w) <= 0:
+            continue
+        hub = (tba or {}).get(al) or {}
+        auto, tele = float(hub.get("autoCount") or 0), float(hub.get("teleopCount") or 0)
+        for r, wi in zip(recs, w):
+            f = wi / sum(w)
+            r["auto_points"] = round(auto * f, 1)
+            r["teleop_points"] = round(tele * f, 1)
+            r["total_points"] = round((auto + tele) * f, 1)
+            r["method_points"] = {"shot_share": r["total_points"]}
+
 def analyze_match(
     event_key: str,
     match_key: str,
@@ -374,6 +400,8 @@ def analyze_match(
         match13_xp=m13_xp,
         alliances=ctx["alliances"],
     )
+
+    _split_by_shots(attribution, ctx["tba_hub_scores"], ctx["alliances"])
 
     volleys = extract_volleys(launch_timeline, field_dims=(fm.length_m, fm.width_m))
     t_off = (

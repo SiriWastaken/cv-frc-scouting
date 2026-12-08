@@ -34,7 +34,7 @@ OUT_DIR = REPO / "results"
 # How much to trust points attributed by each method (higher = more direct evidence).
 METHOD_TRUST = {
     "solo": 0.95, "soft_solo": 0.8, "balls_only": 0.75, "fire_rate_direct": 0.7,
-    "fire_rate_solo_cal": 0.65, "match13_xp": 0.45, "duration_fallback": 0.3,
+    "fire_rate_solo_cal": 0.65, "match13_xp": 0.45, "duration_fallback": 0.3, "shot_share": 0.5,
 }
 
 
